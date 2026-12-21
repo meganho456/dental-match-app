@@ -4,6 +4,8 @@ import { requireAuth, requireRole, requireActive, AuthRequest } from '../middlew
 import { checkAssistantEligibility } from '../lib/eligibility';
 import { randomBytes, createHash, timingSafeEqual } from 'crypto';
 import { nextClockAction, checkClockWindow, CLOCK_TOKEN_TTL_MS } from '../lib/clockWindow';
+import { notify } from '../lib/notify';
+import { notificationForTransition } from '../lib/notificationTemplates';
 
 const router = Router();
 
@@ -41,7 +43,7 @@ router.post('/', requireAuth, requireRole('ASSISTANT', 'ADMIN'), requireActive, 
     return;
   }
 
-  const job = await prisma.jobPosting.findUnique({ where: { id: jobId } });
+  const job = await prisma.jobPosting.findUnique({ where: { id: jobId }, include: { clinic: { select: { userId: true, companyName: true } } } });
   if (!job) {
     res.status(404).json({ error: 'Job posting not found' });
     return;
@@ -85,6 +87,7 @@ router.post('/', requireAuth, requireRole('ASSISTANT', 'ADMIN'), requireActive, 
       assistant: { select: { id: true, tier: true } },
     },
   });
+  void notify(job.clinic.userId, 'NEW_BID', { shiftStart: job.shiftStart, matchId: match.id }).catch(() => undefined);
   res.status(201).json(match);
 });
 
@@ -305,6 +308,11 @@ router.patch('/:matchId/status', requireAuth, async (req: AuthRequest, res: Resp
         include: { job: { select: { id: true, type: true } }, assistant: { select: { id: true, tier: true } } },
       });
     });
+    const note = notificationForTransition(to, actor);
+    if (note) {
+      const recipientId = note.recipient === 'assistant' ? match.assistant.userId : match.job.clinic.userId;
+      void notify(recipientId, note.type, { shiftStart: match.job.shiftStart, matchId }).catch(() => undefined);
+    }
     res.json(updated);
   } catch (err: any) {
     if (err?.code === 'SLOT_FILLED' || err?.code === 'STATE_CHANGED') {
@@ -453,6 +461,8 @@ router.post('/:matchId/clock', requireAuth, requireActive, async (req: AuthReque
     res.status(409).json({ error: 'Clock code already used', code: 'CLOCK_TOKEN_USED' });
     return;
   }
+  void notify(match.job.clinic.userId, action === 'CLOCK_IN' ? 'CLOCKED_IN' : 'SHIFT_COMPLETED',
+    { shiftStart: match.job.shiftStart, matchId }).catch(() => undefined);
   res.json(updated);
 });
 

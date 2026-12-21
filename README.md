@@ -177,3 +177,12 @@ npm run prisma:generate  # Regenerate Prisma client
 npm run seed             # Seed labelled demo data
 npm test                 # Unit tests (match state machine)
 ```
+
+
+## Notifications
+
+State changes (new bid, accept/decline/cancel, clock in/out, activation)
+write a notification row (outbox) and attempt email delivery. Set
+`RESEND_API_KEY` and `EMAIL_FROM` to enable email via Resend; without them
+notifications are in-app only (`GET /api/notifications`) and email rows are
+marked SKIPPED. `POST /api/admin/notifications/flush` retries the outbox.

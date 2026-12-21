@@ -11,6 +11,7 @@ import jobRoutes from './routes/jobs';
 import matchRoutes from './routes/matches';
 import reviewRoutes from './routes/reviews';
 import adminRoutes from './routes/admin';
+import notificationRoutes from './routes/notifications';
 import { notFound, errorHandler } from './middleware/errorHandler';
 
 const app = express();
@@ -40,6 +41,7 @@ app.use('/api/jobs', jobRoutes);
 app.use('/api/matches', matchRoutes);
 app.use('/api/reviews', reviewRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 // ── Fallthrough handlers (must be last) ──────────────────────────────────────
 app.use(notFound);

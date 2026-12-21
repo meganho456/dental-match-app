@@ -2,6 +2,7 @@ import { Router, Response } from 'express';
 import { randomBytes, createHash } from 'crypto';
 import { prisma } from '../lib/prisma';
 import { requireAuth, requireRole, AuthRequest } from '../middleware/auth';
+import { notify, flushOutbox } from '../lib/notify';
 
 const router = Router();
 router.use(requireAuth, requireRole('ADMIN'));
@@ -63,6 +64,7 @@ router.patch('/users/:id/status', async (req: AuthRequest, res: Response) => {
     select: { id: true, email: true, role: true, status: true },
   }).catch(() => null);
   if (!user) { res.status(404).json({ error: 'User not found' }); return; }
+  if (status === 'ACTIVE') void notify(user.id, 'ACCOUNT_ACTIVATED').catch(() => undefined);
   res.json(user);
 });
 
@@ -92,7 +94,13 @@ router.patch('/assistants/:profileId/verify-credential', async (req: AuthRequest
     }),
     prisma.user.update({ where: { id: profile.userId }, data: { status: 'ACTIVE' } }),
   ]);
+  void notify(profile.userId, 'CREDENTIAL_VERIFIED').catch(() => undefined);
   res.json(updated);
+});
+
+// POST /api/admin/notifications/flush — retry email outbox
+router.post('/notifications/flush', async (_req: AuthRequest, res: Response) => {
+  res.json(await flushOutbox());
 });
 
 export default router;
