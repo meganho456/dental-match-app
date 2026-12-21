@@ -50,7 +50,7 @@ jobs:
   ios:
     # Unsigned compile check on every push; signed TestFlight builds come
     # later once the Apple Developer account and API key are in place.
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
