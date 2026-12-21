@@ -21,14 +21,20 @@ router.get('/', async (req: AuthRequest, res: Response) => {
   const page  = Math.max(1, parseInt(q.page  ?? '1',  10) || 1);
   const limit = Math.min(100, Math.max(1, parseInt(q.limit ?? '20', 10) || 20));
 
+  const eligible = {
+    credentialVerifiedAt: { not: null },
+    OR: [{ licenceExpiry: null }, { licenceExpiry: { gt: new Date() } }],
+    user: { status: 'ACTIVE' as const },
+  };
   const [data, total] = await Promise.all([
     prisma.assistantProfile.findMany({
+      where: eligible,
       include: { user: { select: PROFILE_USER_SELECT } },
       orderBy: { hourlyRate: 'asc' },
       skip: (page - 1) * limit,
       take: limit,
     }),
-    prisma.assistantProfile.count(),
+    prisma.assistantProfile.count({ where: eligible }),
   ]);
 
   res.json({ data, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });

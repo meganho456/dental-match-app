@@ -3,17 +3,19 @@ import bcrypt from 'bcryptjs';
 import { prisma } from '../lib/prisma';
 import { signToken } from '../lib/jwt';
 import { requireAuth, AuthRequest } from '../middleware/auth';
+import { hashInviteToken } from './admin';
 
 const router = Router();
 
-const VALID_ROLES = ['ASSISTANT', 'CLINIC', 'ADMIN'] as const;
+const VALID_ROLES = ['ASSISTANT', 'CLINIC'] as const; // ADMIN is never self-registered
 
 // POST /api/auth/register
 router.post('/register', async (req: Request, res: Response) => {
-  const { email, password, role } = req.body as {
+  const { email, password, role, inviteToken } = req.body as {
     email?: string;
     password?: string;
     role?: string;
+    inviteToken?: string;
   };
 
   if (!email || !password || !role) {
@@ -29,6 +31,20 @@ router.post('/register', async (req: Request, res: Response) => {
     return;
   }
 
+  // Invite-only pilot: a valid, unused, unexpired invite for this email+role.
+  if (!inviteToken) {
+    res.status(403).json({ error: 'Registration is invite-only', code: 'INVITE_REQUIRED' });
+    return;
+  }
+  const invite = await prisma.invite.findUnique({
+    where: { tokenHash: hashInviteToken(inviteToken) },
+  });
+  if (!invite || invite.usedAt || invite.expiresAt < new Date()
+      || invite.email !== email.toLowerCase() || invite.role !== role) {
+    res.status(403).json({ error: 'Invite is invalid, expired or already used', code: 'INVITE_INVALID' });
+    return;
+  }
+
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) {
     res.status(409).json({ error: 'Email already registered' });
@@ -36,10 +52,13 @@ router.post('/register', async (req: Request, res: Response) => {
   }
 
   const passwordHash = await bcrypt.hash(password, 12);
-  const user = await prisma.user.create({
-    data: { email, passwordHash, role: role as (typeof VALID_ROLES)[number] },
-    select: { id: true, email: true, role: true, createdAt: true },
-  });
+  const [user] = await prisma.$transaction([
+    prisma.user.create({
+      data: { email: email.toLowerCase(), passwordHash, role: role as (typeof VALID_ROLES)[number] },
+      select: { id: true, email: true, role: true, status: true, createdAt: true },
+    }),
+    prisma.invite.update({ where: { id: invite.id }, data: { usedAt: new Date() } }),
+  ]);
 
   const token = signToken({ userId: user.id, role: user.role });
   res.status(201).json({ user, token });
@@ -63,16 +82,20 @@ router.post('/login', async (req: Request, res: Response) => {
     res.status(401).json({ error: 'Invalid credentials' });
     return;
   }
+  if (user.status === 'SUSPENDED') {
+    res.status(403).json({ error: 'Account is suspended', code: 'ACCOUNT_SUSPENDED' });
+    return;
+  }
 
   const token = signToken({ userId: user.id, role: user.role });
-  res.json({ user: { id: user.id, email: user.email, role: user.role }, token });
+  res.json({ user: { id: user.id, email: user.email, role: user.role, status: user.status }, token });
 });
 
 // GET /api/auth/me  — returns the authenticated user
 router.get('/me', requireAuth, async (req: AuthRequest, res: Response) => {
   const user = await prisma.user.findUnique({
     where: { id: req.userId },
-    select: { id: true, email: true, role: true, createdAt: true },
+    select: { id: true, email: true, role: true, status: true, createdAt: true },
   });
   if (!user) {
     res.status(404).json({ error: 'User not found' });

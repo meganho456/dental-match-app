@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { verifyToken } from '../lib/jwt';
+import { prisma } from '../lib/prisma';
 
 export interface AuthRequest extends Request {
   userId?: string;
@@ -30,4 +31,19 @@ export function requireRole(...roles: string[]) {
     }
     next();
   };
+}
+
+/** Account must be ACTIVE (not pending activation or suspended). */
+export async function requireActive(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+  const user = await prisma.user.findUnique({
+    where: { id: req.userId }, select: { status: true },
+  });
+  if (!user || user.status !== 'ACTIVE') {
+    res.status(403).json({
+      error: user?.status === 'SUSPENDED' ? 'Account is suspended' : 'Account is awaiting activation',
+      code: user?.status === 'SUSPENDED' ? 'ACCOUNT_SUSPENDED' : 'ACCOUNT_PENDING',
+    });
+    return;
+  }
+  next();
 }

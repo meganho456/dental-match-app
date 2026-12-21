@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
 import { prisma } from '../lib/prisma';
-import { requireAuth, requireRole, AuthRequest } from '../middleware/auth';
+import { requireAuth, requireRole, requireActive, AuthRequest } from '../middleware/auth';
+import { checkAssistantEligibility } from '../lib/eligibility';
 
 const router = Router();
 
@@ -11,13 +12,25 @@ const VALID_STATUSES = MATCH_STATUSES;
 
 // ── POST /api/matches — assistant places a bid ────────────────────────────────
 
-router.post('/', requireAuth, requireRole('ASSISTANT', 'ADMIN'), async (req: AuthRequest, res: Response) => {
+router.post('/', requireAuth, requireRole('ASSISTANT', 'ADMIN'), requireActive, async (req: AuthRequest, res: Response) => {
   const assistantProfile = await prisma.assistantProfile.findUnique({
     where: { userId: req.userId },
   });
   if (!assistantProfile) {
     res.status(400).json({ error: 'Create an assistant profile before placing bids' });
     return;
+  }
+  if (req.userRole === 'ASSISTANT') {
+    const me = await prisma.user.findUnique({ where: { id: req.userId }, select: { status: true } });
+    const eligibility = checkAssistantEligibility({
+      accountStatus: me!.status,
+      credentialVerifiedAt: assistantProfile.credentialVerifiedAt,
+      licenceExpiry: assistantProfile.licenceExpiry,
+    });
+    if (!eligibility.ok) {
+      res.status(403).json({ error: eligibility.message, code: eligibility.code });
+      return;
+    }
   }
 
   const { jobId, bidRate } = req.body as { jobId?: string; bidRate?: number };

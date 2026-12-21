@@ -9,7 +9,7 @@ async function main() {
   const clinicUser = await prisma.user.upsert({
     where: { email: 'demo-clinic@example.com' },
     update: {},
-    create: { email: 'demo-clinic@example.com', passwordHash, role: 'CLINIC' },
+    create: { email: 'demo-clinic@example.com', passwordHash, role: 'CLINIC', status: 'ACTIVE' },
   });
   const clinic = await prisma.clinicProfile.upsert({
     where: { userId: clinicUser.id },
@@ -48,7 +48,7 @@ async function main() {
   ] as const) {
     const user = await prisma.user.upsert({
       where: { email }, update: {},
-      create: { email, passwordHash, role: 'ASSISTANT' },
+      create: { email, passwordHash, role: 'ASSISTANT', status: 'ACTIVE' },
     });
     await prisma.assistantProfile.upsert({
       where: { userId: user.id }, update: {},
@@ -57,10 +57,16 @@ async function main() {
         hourlyRate: rate, openToPermanent: true,
         availability: { MON: ['08:00-17:00'], TUE: ['08:00-17:00'], WED: ['08:00-17:00'], THU: ['08:00-17:00'] },
         bio: 'Demo assistant profile (sample data).', yearsExp: 4,
+        licenceNumber: 'DEMO-0001', licenceExpiry: new Date(Date.now() + 365 * 24 * 3600 * 1000),
+        credentialVerifiedAt: new Date(), credentialVerifiedBy: 'seed',
       },
     });
   }
-  console.log('Seeded demo clinic, 2 postings, 2 assistants. Password: demo-password-change-me');
+  await prisma.user.upsert({
+    where: { email: 'demo-admin@example.com' }, update: {},
+    create: { email: 'demo-admin@example.com', passwordHash, role: 'ADMIN', status: 'ACTIVE' },
+  });
+  console.log('Seeded demo admin, clinic, 2 postings, 2 assistants. Password: demo-password-change-me');
 }
 
 main().finally(() => prisma.$disconnect());

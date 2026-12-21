@@ -56,11 +56,18 @@ enum MatchStatus {
 
 // ─── Core auth ────────────────────────────────────────────────────────────────
 
+enum AccountStatus {
+  PENDING    // invited/registered, awaiting activation
+  ACTIVE
+  SUSPENDED
+}
+
 model User {
-  id           String   @id @default(cuid())
-  email        String   @unique
+  id           String        @id @default(cuid())
+  email        String        @unique
   passwordHash String
   role         Role
+  status       AccountStatus @default(PENDING)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -90,6 +97,12 @@ model AssistantProfile {
 
   bio      String?
   yearsExp Int?
+
+  // Credential verification (human-checked by an admin before activation)
+  licenceNumber        String?
+  licenceExpiry        DateTime?
+  credentialVerifiedAt DateTime?
+  credentialVerifiedBy String?
 
   matches Match[]
 }
@@ -222,4 +235,18 @@ model MatchEvent {
   createdAt      DateTime    @default(now())
 
   @@index([matchId, createdAt])
+}
+
+// Invite-only registration: raw token is shown once, only its hash is stored.
+model Invite {
+  id          String    @id @default(cuid())
+  email       String
+  role        Role
+  tokenHash   String    @unique
+  expiresAt   DateTime
+  usedAt      DateTime?
+  createdById String
+  createdAt   DateTime  @default(now())
+
+  @@index([email])
 }
