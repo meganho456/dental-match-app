@@ -19,7 +19,8 @@ const PORT = process.env.PORT ?? 3001;
 
 // ── Security & parsing ───────────────────────────────────────────────────────
 app.use(helmet());
-app.use(cors());
+// Production: restrict to the web app origin. Unset = allow all (local dev).
+app.use(cors({ origin: process.env.CORS_ORIGIN?.split(',') ?? true }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
