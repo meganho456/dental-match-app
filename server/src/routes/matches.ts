@@ -2,6 +2,8 @@ import { Router, Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { requireAuth, requireRole, requireActive, AuthRequest } from '../middleware/auth';
 import { checkAssistantEligibility } from '../lib/eligibility';
+import { randomBytes, createHash, timingSafeEqual } from 'crypto';
+import { nextClockAction, checkClockWindow, CLOCK_TOKEN_TTL_MS } from '../lib/clockWindow';
 
 const router = Router();
 
@@ -245,6 +247,12 @@ router.patch('/:matchId/status', requireAuth, async (req: AuthRequest, res: Resp
   const actor: Actor = isAdmin && !isClinic && !isAssistant ? 'admin' : isClinic ? 'clinic' : 'assistant';
   const from = match.status as MatchStatus;
 
+  // Clock-in/out must go through the QR endpoint, not honour-system PATCH.
+  if ((to === 'CLOCKED_IN' || (to === 'COMPLETED' && from === 'CLOCKED_IN')) && actor !== 'admin') {
+    res.status(400).json({ error: 'Use the QR clock endpoint to clock in/out', code: 'USE_QR_CLOCK' });
+    return;
+  }
+
   const check = checkTransition(from, to, actor, match.job.type);
   if (!check.ok) {
     res.status(check.code === 'WRONG_ACTOR' ? 403 : 400).json({ error: check.message, code: check.code });
@@ -341,6 +349,111 @@ router.delete('/:matchId', requireAuth, async (req: AuthRequest, res: Response) 
     }),
   ]);
   res.status(204).send();
+});
+
+// ── QR clock-in/out ───────────────────────────────────────────────────────────
+// Clinic displays a short-lived single-use token (as a QR code) at the
+// location; the assistant scans it. Proves presence, unlike honour-system.
+
+function hashClockToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+async function loadMatchForClock(matchId: string) {
+  return prisma.match.findUnique({
+    where: { id: matchId },
+    include: {
+      job: { include: { clinic: { select: { userId: true } } } },
+      assistant: { select: { userId: true } },
+    },
+  });
+}
+
+// POST /api/matches/:matchId/clock-token — clinic mints the QR token
+router.post('/:matchId/clock-token', requireAuth, async (req: AuthRequest, res: Response) => {
+  const { matchId } = req.params as Record<string, string>;
+  const match = await loadMatchForClock(matchId);
+  if (!match) { res.status(404).json({ error: 'Match not found' }); return; }
+  if (match.job.clinic.userId !== req.userId && req.userRole !== 'ADMIN') {
+    res.status(403).json({ error: 'Only the clinic can display the clock QR code' });
+    return;
+  }
+  if (!nextClockAction(match.status)) {
+    res.status(400).json({ error: `Cannot clock from status ${match.status}`, code: 'INVALID_STATE' });
+    return;
+  }
+  const token = randomBytes(24).toString('base64url');
+  const expiresAt = new Date(Date.now() + CLOCK_TOKEN_TTL_MS);
+  await prisma.match.update({
+    where: { id: matchId },
+    data: { clockTokenHash: hashClockToken(token), clockTokenExpiresAt: expiresAt },
+  });
+  res.json({ token, expiresAt, action: nextClockAction(match.status) });
+});
+
+// POST /api/matches/:matchId/clock — assistant scans the QR token
+router.post('/:matchId/clock', requireAuth, requireActive, async (req: AuthRequest, res: Response) => {
+  const { matchId } = req.params as Record<string, string>;
+  const { token } = req.body as { token?: string };
+  if (!token) { res.status(400).json({ error: 'token is required' }); return; }
+  const match = await loadMatchForClock(matchId);
+  if (!match) { res.status(404).json({ error: 'Match not found' }); return; }
+  if (match.assistant.userId !== req.userId) {
+    res.status(403).json({ error: 'Only the matched assistant can clock in/out' });
+    return;
+  }
+  const action = nextClockAction(match.status);
+  if (!action) {
+    res.status(400).json({ error: `Cannot clock from status ${match.status}`, code: 'INVALID_STATE' });
+    return;
+  }
+  const now = new Date();
+  if (!match.clockTokenHash || !match.clockTokenExpiresAt || match.clockTokenExpiresAt < now) {
+    res.status(400).json({ error: 'Clock code expired — ask the clinic to refresh the QR code', code: 'CLOCK_TOKEN_EXPIRED' });
+    return;
+  }
+  const given = Buffer.from(hashClockToken(token));
+  const stored = Buffer.from(match.clockTokenHash);
+  if (given.length !== stored.length || !timingSafeEqual(given, stored)) {
+    res.status(400).json({ error: 'Invalid clock code', code: 'CLOCK_TOKEN_INVALID' });
+    return;
+  }
+  const window = checkClockWindow(action, match.job, now);
+  if (!window.ok) {
+    res.status(400).json({ error: window.message, code: window.code });
+    return;
+  }
+  const to = action === 'CLOCK_IN' ? 'CLOCKED_IN' : 'COMPLETED';
+  const updated = await prisma.$transaction(async (tx: any) => {
+    // Conditional update also burns the token: replay finds no match.
+    const changed = await tx.match.updateMany({
+      where: { id: matchId, status: match.status, clockTokenHash: match.clockTokenHash },
+      data: {
+        status: to,
+        clockTokenHash: null, clockTokenExpiresAt: null,
+        ...(action === 'CLOCK_IN' ? { clockedInAt: now } : { clockedOutAt: now }),
+      },
+    });
+    if (changed.count === 0) {
+      throw Object.assign(new Error('Clock code already used'), { code: 'CLOCK_TOKEN_USED' });
+    }
+    await tx.matchEvent.create({
+      data: {
+        matchId, actorId: req.userId!, actorRole: 'assistant',
+        fromStatus: match.status as MatchStatus, toStatus: to as MatchStatus,
+        reason: 'QR clock', idempotencyKey: null,
+      },
+    });
+    return tx.match.findUnique({ where: { id: matchId } });
+  }).catch((e: any) => {
+    if (e?.code === 'CLOCK_TOKEN_USED') return null;
+    throw e;
+  });
+  if (!updated) {
+    res.status(409).json({ error: 'Clock code already used', code: 'CLOCK_TOKEN_USED' });
+    return;
+  }
+  res.json(updated);
 });
 
 export default router;

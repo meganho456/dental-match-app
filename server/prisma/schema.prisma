@@ -189,6 +189,9 @@ model Match {
   // TEMP shift lifecycle
   clockedInAt  DateTime?
   clockedOutAt DateTime?
+  // QR clock token: hash only, single-use, short-lived
+  clockTokenHash      String?
+  clockTokenExpiresAt DateTime?
 
   // PERMANENT placement lifecycle
   placedAt DateTime?

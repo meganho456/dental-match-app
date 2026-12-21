@@ -201,6 +201,16 @@ export default function ClinicDashboard() {
     }
   };
 
+  // Mint a 10-minute single-use clock code to display at the front desk.
+  const showClockCode = async (matchId: string) => {
+    try {
+      const r = await api.post(`/matches/${matchId}/clock-token`, {});
+      window.alert(`Clock code (valid 10 minutes, single use):\n\n${r.data.token}\n\nShow this at the front desk for the assistant to enter/scan.`);
+    } catch (err: any) {
+      notify(err.response?.data?.error ?? 'Could not create clock code', 'error');
+    }
+  };
+
   const updateMatch = async (matchId: string, status: string) => {
     try {
       await api.patch(`/matches/${matchId}/status`, { status });
@@ -497,6 +507,12 @@ export default function ClinicDashboard() {
                       {m.status === 'COMPLETED' && (
                         <button onClick={() => updateMatch(m.id, 'PLACED')}
                           className="text-xs bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-lg font-medium">Confirm Placement</button>
+                      )}
+                      {(m.status === 'ACCEPTED' || m.status === 'CLOCKED_IN') && m.job.type === 'TEMP' && (
+                        <button onClick={() => showClockCode(m.id)}
+                          className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg font-medium">
+                          Show clock code
+                        </button>
                       )}
                       {m.status === 'ACCEPTED' && m.job.type === 'PERMANENT' && (
                         <button onClick={() => updateMatch(m.id, 'PLACED')}

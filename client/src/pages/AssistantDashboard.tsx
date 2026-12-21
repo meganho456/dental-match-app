@@ -58,6 +58,19 @@ export default function AssistantDashboard() {
 
   const notify = (msg: string, type: 'success' | 'error' = 'success') => setToast({ msg, type });
 
+  // QR clock: enter/scan the code shown at the clinic (camera scan in iOS app).
+  const clockWithCode = async (matchId: string) => {
+    const token = window.prompt('Enter the clock code shown at the clinic:');
+    if (!token) return;
+    try {
+      const r = await api.post(`/matches/${matchId}/clock`, { token: token.trim() });
+      setMatches((prev) => prev.map((m) => (m.id === matchId ? { ...m, ...r.data } : m)));
+      notify(r.data.status === 'CLOCKED_IN' ? 'Clocked in' : 'Clocked out — shift complete');
+    } catch (err: any) {
+      notify(err.response?.data?.error ?? 'Clock failed', 'error');
+    }
+  };
+
   useEffect(() => {
     if (!user) { navigate('/login'); return; }
     if (user.role !== 'ASSISTANT') { navigate('/'); return; }
@@ -106,15 +119,6 @@ export default function AssistantDashboard() {
     }
   };
 
-  const updateMatch = async (matchId: string, status: string) => {
-    try {
-      await api.patch(`/matches/${matchId}/status`, { status });
-      notify(`Status updated to ${status.toLowerCase()}.`);
-      loadAll();
-    } catch (err: any) {
-      notify(err.response?.data?.error ?? 'Failed to update status', 'error');
-    }
-  };
 
   const withdrawBid = async (matchId: string) => {
     if (!window.confirm('Withdraw this bid?')) return;
@@ -260,13 +264,13 @@ export default function AssistantDashboard() {
 
                     <div className="flex flex-col gap-2 shrink-0 items-end">
                       {m.status === 'ACCEPTED' && m.job.type === 'TEMP' && (
-                        <button onClick={() => updateMatch(m.id, 'CLOCKED_IN')}
+                        <button onClick={() => clockWithCode(m.id)}
                           className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg font-medium">
                           Clock In
                         </button>
                       )}
                       {m.status === 'CLOCKED_IN' && (
-                        <button onClick={() => updateMatch(m.id, 'COMPLETED')}
+                        <button onClick={() => clockWithCode(m.id)}
                           className="text-xs bg-purple-600 hover:bg-purple-700 text-white px-3 py-1.5 rounded-lg font-medium">
                           Clock Out
                         </button>
