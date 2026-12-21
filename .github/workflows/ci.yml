@@ -47,3 +47,20 @@ jobs:
         continue-on-error: true
       - run: npm run build
         working-directory: client
+  ios:
+    # Unsigned compile check on every push; signed TestFlight builds come
+    # later once the Apple Developer account and API key are in place.
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: client/package-lock.json }
+      - run: npm ci
+        working-directory: client
+      - run: npm run build && npx cap sync ios
+        working-directory: client
+      - name: Build iOS app (unsigned)
+        run: |
+          xcodebuild -project client/ios/App/App.xcodeproj -scheme App \
+            -sdk iphoneos -configuration Release \
+            CODE_SIGNING_ALLOWED=NO build
