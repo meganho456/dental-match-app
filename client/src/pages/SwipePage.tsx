@@ -36,7 +36,7 @@ function convertAvailability(dbAvail: Record<string, string[]>): MockAssistantCa
     const eh = parseInt(endStr,   10);
     out[d] = eh <= 12 ? 'am' : sh >= 12 ? 'pm' : 'full';
   }
-  return out as MockAssistantCard['availability'];
+  return out as unknown as MockAssistantCard['availability'];
 }
 
 function apiJobToCard(job: any, idx: number): MockJobCard {

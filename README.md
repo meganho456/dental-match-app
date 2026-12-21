@@ -15,7 +15,6 @@ A swipe-based job marketplace connecting dental assistants with dental clinics �
 - **Radius-based search** — travel distance filtering
 - **Time tracking** — clock-in/out for active temp shifts
 - **Review system** — post-placement star ratings between assistants and clinics
-- **External job ingestion** — import job listings from external sources (Indeed, LinkedIn, etc.)
 - **JWT auth** with role-based access control (ASSISTANT, CLINIC, ADMIN)
 
 ---
@@ -51,7 +50,6 @@ dental-match-app/
 │       ├── routes/      # auth, jobs, matches, assistants, clinics, reviews
 │       ├── controllers/ # Business logic
 │       ├── middleware/  # requireAuth, requireRole
-│       └── services/    # jobIngestion
 │   └── prisma/
 │       └── schema.prisma
 └── screenshots/     # App screenshots
@@ -150,9 +148,9 @@ Key entities in the Prisma schema:
 
 Match status lifecycle:
 ```
-PENDING → ACCEPTED → CLOCKED_IN → CLOCKED_OUT → PLACED
-        ↘ DECLINED
-        ↘ CANCELLED
+PENDING → ACCEPTED → CLOCKED_IN → COMPLETED   (TEMP shifts)
+        ↘ DECLINED / WITHDRAWN / CANCELLED
+ACCEPTED → PLACED                              (PERMANENT hires)
 ```
 
 ---
@@ -176,5 +174,6 @@ npm run build            # Compile TypeScript
 npm run start            # Run compiled server
 npm run prisma:migrate   # Run DB migrations
 npm run prisma:generate  # Regenerate Prisma client
-npm run ingest           # Run external job ingestion
+npm run seed             # Seed labelled demo data
+npm test                 # Unit tests (match state machine)
 ```

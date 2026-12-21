@@ -4,8 +4,10 @@ import { requireAuth, requireRole, AuthRequest } from '../middleware/auth';
 
 const router = Router();
 
-type MatchStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'CLOCKED_IN' | 'CLOCKED_OUT' | 'PLACED' | 'CANCELLED';
-const VALID_STATUSES: MatchStatus[] = ['PENDING', 'ACCEPTED', 'DECLINED', 'CLOCKED_IN', 'CLOCKED_OUT', 'PLACED', 'CANCELLED'];
+import { checkTransition, MATCH_STATUSES, SLOT_HOLDING } from '../lib/matchStateMachine';
+import type { Actor, MatchStatus } from '../lib/matchStateMachine';
+
+const VALID_STATUSES = MATCH_STATUSES;
 
 // ── POST /api/matches — assistant places a bid ────────────────────────────────
 
@@ -130,7 +132,11 @@ router.get('/', requireAuth, async (req: AuthRequest, res: Response) => {
     prisma.match.count({ where }),
   ]);
 
-  res.json({ data, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
+  // Contact details stay hidden until a match is accepted.
+  const visible = data.map((m: any) => SLOT_HOLDING.includes(m.status)
+    ? m
+    : { ...m, assistant: { ...m.assistant, user: { email: null } } });
+  res.json({ data: visible, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
 });
 
 // ── GET /api/matches/:matchId — single match detail ──────────────────────────
@@ -165,28 +171,43 @@ router.get('/:matchId', requireAuth, async (req: AuthRequest, res: Response) => 
     return;
   }
 
+  if (!SLOT_HOLDING.includes(match.status as MatchStatus)) {
+    (match.assistant.user as any).email = null;
+  }
   res.json(match);
 });
 
 // ── PATCH /api/matches/:matchId/status — advance the match state machine ──────
-//
-// Allowed transitions:
-//   PENDING    → ACCEPTED   (clinic)
-//   PENDING    → DECLINED   (clinic)
-//   PENDING    → CANCELLED  (either)
-//   ACCEPTED   → CLOCKED_IN (assistant, TEMP only)
-//   ACCEPTED   → PLACED     (clinic, PERMANENT only)
-//   ACCEPTED   → CANCELLED  (either)
-//   CLOCKED_IN → CLOCKED_OUT (assistant, TEMP only)
-//   CLOCKED_OUT → PLACED    (clinic, TEMP only)
+// Transition rules live in lib/matchStateMachine.ts (unit-tested).
+// Accept is transactional: slot limit enforced, posting flips to FILLED,
+// losers get 409. Every transition writes a MatchEvent audit row in the
+// same transaction. Send an Idempotency-Key header to make retries safe.
 
 router.patch('/:matchId/status', requireAuth, async (req: AuthRequest, res: Response) => {
   const { matchId } = req.params as Record<string, string>;
-  const { status: to } = req.body as { status?: string };
+  const { status: to, reason } = req.body as { status?: string; reason?: string };
+  const idempotencyKey = (req.header('Idempotency-Key') || undefined) as string | undefined;
 
   if (!to) {
-    res.status(400).json({ error: 'status is required' });
+    res.status(400).json({ error: 'status is required', code: 'INVALID_STATUS' });
     return;
+  }
+
+  // Idempotent retry: return the match as the original transition left it.
+  if (idempotencyKey) {
+    const prior = await prisma.matchEvent.findUnique({ where: { idempotencyKey } });
+    if (prior) {
+      if (prior.matchId !== matchId || prior.toStatus !== to) {
+        res.status(409).json({ error: 'Idempotency-Key already used for a different transition', code: 'IDEMPOTENCY_CONFLICT' });
+        return;
+      }
+      const current = await prisma.match.findUnique({
+        where: { id: matchId },
+        include: { job: { select: { id: true, type: true } }, assistant: { select: { id: true, tier: true } } },
+      });
+      res.json(current);
+      return;
+    }
   }
 
   const match = await prisma.match.findUnique({
@@ -201,75 +222,76 @@ router.patch('/:matchId/status', requireAuth, async (req: AuthRequest, res: Resp
     return;
   }
 
-  const isClinic    = req.userRole === 'ADMIN' || match.job.clinic.userId === req.userId;
+  const isClinic    = match.job.clinic.userId === req.userId;
   const isAssistant = match.assistant.userId === req.userId;
-  if (!isClinic && !isAssistant) {
+  const isAdmin     = req.userRole === 'ADMIN';
+  if (!isClinic && !isAssistant && !isAdmin) {
     res.status(403).json({ error: 'Access denied' });
     return;
   }
+  const actor: Actor = isAdmin && !isClinic && !isAssistant ? 'admin' : isClinic ? 'clinic' : 'assistant';
+  const from = match.status as MatchStatus;
 
-  const from    = match.status as MatchStatus;
-  const jobType = match.job.type;
-
-  type Actor = 'clinic' | 'assistant' | 'either';
-  const TRANSITIONS: Record<string, { actor: Actor; validFrom: MatchStatus[] }> = {
-    ACCEPTED:    { actor: 'clinic',     validFrom: ['PENDING'] },
-    DECLINED:    { actor: 'clinic',     validFrom: ['PENDING'] },
-    CLOCKED_IN:  { actor: 'assistant',  validFrom: ['ACCEPTED'] },
-    CLOCKED_OUT: { actor: 'assistant',  validFrom: ['CLOCKED_IN'] },
-    PLACED:      { actor: 'clinic',     validFrom: ['CLOCKED_OUT', 'ACCEPTED'] },
-    CANCELLED:   { actor: 'either',     validFrom: ['PENDING', 'ACCEPTED'] },
-  };
-
-  const rule = TRANSITIONS[to];
-  if (!rule) {
-    res.status(400).json({ error: `Invalid target status: ${to}` });
-    return;
-  }
-
-  if (rule.actor === 'clinic' && !isClinic) {
-    res.status(403).json({ error: 'Only the clinic can perform this action' });
-    return;
-  }
-  if (rule.actor === 'assistant' && !isAssistant) {
-    res.status(403).json({ error: 'Only the assistant can perform this action' });
-    return;
-  }
-
-  if (!rule.validFrom.includes(from)) {
-    res.status(400).json({ error: `Cannot transition from ${from} to ${to}` });
-    return;
-  }
-
-  // Job-type guards
-  if ((to === 'CLOCKED_IN' || to === 'CLOCKED_OUT') && jobType !== 'TEMP') {
-    res.status(400).json({ error: `${to} is only valid for TEMP jobs` });
-    return;
-  }
-  if (to === 'PLACED' && from === 'CLOCKED_OUT' && jobType !== 'TEMP') {
-    res.status(400).json({ error: 'CLOCKED_OUT → PLACED is only for TEMP jobs' });
-    return;
-  }
-  if (to === 'PLACED' && from === 'ACCEPTED' && jobType !== 'PERMANENT') {
-    res.status(400).json({ error: 'ACCEPTED → PLACED is only for PERMANENT jobs' });
+  const check = checkTransition(from, to, actor, match.job.type);
+  if (!check.ok) {
+    res.status(check.code === 'WRONG_ACTOR' ? 403 : 400).json({ error: check.message, code: check.code });
     return;
   }
 
   const now = new Date();
   const updateData: Record<string, unknown> = { status: to };
-  if (to === 'CLOCKED_IN')  updateData.clockedInAt  = now;
-  if (to === 'CLOCKED_OUT') updateData.clockedOutAt = now;
-  if (to === 'PLACED')      updateData.placedAt     = now;
+  if (to === 'CLOCKED_IN') updateData.clockedInAt = now;
+  if (to === 'COMPLETED')  updateData.clockedOutAt = now;
+  if (to === 'PLACED')     updateData.placedAt = now;
 
-  const updated = await prisma.match.update({
-    where: { id: matchId },
-    data: updateData,
-    include: {
-      job: { select: { id: true, type: true } },
-      assistant: { select: { id: true, tier: true } },
-    },
-  });
-  res.json(updated);
+  try {
+    const updated = await prisma.$transaction(async (tx: any) => {
+      if (to === 'ACCEPTED') {
+        // Serialise accepts for this posting, then enforce the slot limit.
+        await tx.$queryRaw`SELECT id FROM "JobPosting" WHERE id = ${match.jobId} FOR UPDATE`;
+        const held = await tx.match.count({
+          where: { jobId: match.jobId, status: { in: SLOT_HOLDING } },
+        });
+        if (held >= match.job.slots) {
+          throw Object.assign(new Error('All slots for this posting are filled'), { code: 'SLOT_FILLED' });
+        }
+      }
+      // Conditional update: only succeeds if nobody changed the state first.
+      const changed = await tx.match.updateMany({
+        where: { id: matchId, status: from },
+        data: updateData,
+      });
+      if (changed.count === 0) {
+        throw Object.assign(new Error('Match state changed by another request'), { code: 'STATE_CHANGED' });
+      }
+      await tx.matchEvent.create({
+        data: {
+          matchId, actorId: req.userId!, actorRole: actor,
+          fromStatus: from, toStatus: to as MatchStatus,
+          reason: reason ?? null, idempotencyKey: idempotencyKey ?? null,
+        },
+      });
+      if (to === 'ACCEPTED') {
+        const held = await tx.match.count({
+          where: { jobId: match.jobId, status: { in: SLOT_HOLDING } },
+        });
+        if (held >= match.job.slots) {
+          await tx.jobPosting.update({ where: { id: match.jobId }, data: { status: 'FILLED' } });
+        }
+      }
+      return tx.match.findUnique({
+        where: { id: matchId },
+        include: { job: { select: { id: true, type: true } }, assistant: { select: { id: true, tier: true } } },
+      });
+    });
+    res.json(updated);
+  } catch (err: any) {
+    if (err?.code === 'SLOT_FILLED' || err?.code === 'STATE_CHANGED') {
+      res.status(409).json({ error: err.message, code: err.code });
+      return;
+    }
+    throw err;
+  }
 });
 
 // ── DELETE /api/matches/:matchId — assistant withdraws a PENDING bid ──────────
@@ -296,7 +318,15 @@ router.delete('/:matchId', requireAuth, async (req: AuthRequest, res: Response) 
     return;
   }
 
-  await prisma.match.delete({ where: { id: matchId } });
+  await prisma.$transaction([
+    prisma.match.update({ where: { id: matchId }, data: { status: 'WITHDRAWN' } }),
+    prisma.matchEvent.create({
+      data: {
+        matchId, actorId: req.userId!, actorRole: 'assistant',
+        fromStatus: 'PENDING', toStatus: 'WITHDRAWN',
+      },
+    }),
+  ]);
   res.status(204).send();
 });
 

@@ -1,4 +1,5 @@
-import { useState, useEffect, FormEvent } from 'react';
+import {useState, useEffect} from 'react';
+import type { FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -50,7 +51,10 @@ const STATUS_STYLE: Record<string, string> = {
   ACCEPTED: 'bg-blue-100 text-blue-700',
   DECLINED: 'bg-red-100 text-red-700',
   CLOCKED_IN: 'bg-indigo-100 text-indigo-700',
-  CLOCKED_OUT: 'bg-purple-100 text-purple-700',
+  COMPLETED: 'bg-purple-100 text-purple-700',
+  WITHDRAWN: 'bg-gray-100 text-gray-500',
+  NO_SHOW: 'bg-red-100 text-red-700',
+  DISPUTED: 'bg-amber-100 text-amber-700',
   PLACED: 'bg-green-100 text-green-700',
 };
 
@@ -490,7 +494,7 @@ export default function ClinicDashboard() {
                             className="text-xs bg-red-50 hover:bg-red-100 text-red-700 px-3 py-1.5 rounded-lg font-medium">Decline</button>
                         </div>
                       )}
-                      {m.status === 'CLOCKED_OUT' && (
+                      {m.status === 'COMPLETED' && (
                         <button onClick={() => updateMatch(m.id, 'PLACED')}
                           className="text-xs bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-lg font-medium">Confirm Placement</button>
                       )}

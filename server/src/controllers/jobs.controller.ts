@@ -175,7 +175,7 @@ export async function createJob(req: AuthRequest, res: Response): Promise<void> 
     res.status(400).json({ error: 'locationId is required' });
     return;
   }
-  if (!clinicProfile.locations.some((l) => l.id === locationId)) {
+  if (!clinicProfile.locations.some((l: { id: string }) => l.id === locationId)) {
     res.status(400).json({ error: 'locationId does not belong to your clinic' });
     return;
   }

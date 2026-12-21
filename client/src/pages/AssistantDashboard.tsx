@@ -1,4 +1,5 @@
-import { useState, useEffect, FormEvent } from 'react';
+import {useState, useEffect} from 'react';
+import type { FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import api from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -25,7 +26,10 @@ const STATUS_STYLE: Record<string, string> = {
   ACCEPTED: 'bg-blue-100 text-blue-700',
   DECLINED: 'bg-red-100 text-red-700',
   CLOCKED_IN: 'bg-indigo-100 text-indigo-700',
-  CLOCKED_OUT: 'bg-purple-100 text-purple-700',
+  COMPLETED: 'bg-purple-100 text-purple-700',
+  WITHDRAWN: 'bg-gray-100 text-gray-500',
+  NO_SHOW: 'bg-red-100 text-red-700',
+  DISPUTED: 'bg-amber-100 text-amber-700',
   PLACED: 'bg-green-100 text-green-700',
   CANCELLED: 'bg-gray-100 text-gray-500',
 };
@@ -262,7 +266,7 @@ export default function AssistantDashboard() {
                         </button>
                       )}
                       {m.status === 'CLOCKED_IN' && (
-                        <button onClick={() => updateMatch(m.id, 'CLOCKED_OUT')}
+                        <button onClick={() => updateMatch(m.id, 'COMPLETED')}
                           className="text-xs bg-purple-600 hover:bg-purple-700 text-white px-3 py-1.5 rounded-lg font-medium">
                           Clock Out
                         </button>

@@ -6,7 +6,7 @@ const router = Router();
 
 // ── POST /api/reviews — submit a review after a completed match ───────────────
 // Both parties (assistant and clinic) can each leave one review per match.
-// The match must be in PLACED or CLOCKED_OUT status.
+// The match must be in PLACED or COMPLETED status.
 
 router.post('/', requireAuth, async (req: AuthRequest, res: Response) => {
   const { matchId, rating, comment } = req.body as {
@@ -48,9 +48,9 @@ router.post('/', requireAuth, async (req: AuthRequest, res: Response) => {
     return;
   }
 
-  if (match.status !== 'PLACED' && match.status !== 'CLOCKED_OUT') {
+  if (match.status !== 'PLACED' && match.status !== 'COMPLETED') {
     res.status(400).json({
-      error: 'Reviews can only be submitted after a match reaches PLACED or CLOCKED_OUT',
+      error: 'Reviews can only be submitted after a match reaches PLACED or COMPLETED',
     });
     return;
   }
@@ -125,7 +125,7 @@ router.get('/user/:userId', async (req: Request, res: Response) => {
 
   const avgRating =
     total > 0
-      ? data.reduce((sum, r) => sum + r.rating, 0) / data.length
+      ? data.reduce((sum: number, r: { rating: number }) => sum + r.rating, 0) / data.length
       : null;
 
   res.json({ data, avgRating, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });

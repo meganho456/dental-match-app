@@ -45,10 +45,13 @@ enum MatchStatus {
   PENDING     // bid submitted, awaiting clinic response
   ACCEPTED    // clinic accepted the bid
   DECLINED    // clinic declined the bid
-  CLOCKED_IN
-  CLOCKED_OUT
-  PLACED      // permanent hire confirmed
+  WITHDRAWN   // assistant withdrew
   CANCELLED
+  CLOCKED_IN
+  COMPLETED   // temp shift finished (clocked out / confirmed)
+  NO_SHOW     // accepted but never clocked in
+  DISPUTED    // either side disputes completion; admin resolves
+  PLACED      // permanent hire confirmed
 }
 
 // ─── Core auth ────────────────────────────────────────────────────────────────
@@ -181,6 +184,7 @@ model Match {
   updatedAt DateTime @updatedAt
 
   reviews Review[]
+  events  MatchEvent[]
 
   @@unique([jobId, assistantId]) // one bid per assistant per posting
 }
@@ -202,4 +206,20 @@ model Review {
   createdAt DateTime @default(now())
 
   @@unique([matchId, authorId]) // one review per direction per match
+}
+
+// Append-only audit log: one row per match status transition.
+model MatchEvent {
+  id             String      @id @default(cuid())
+  matchId        String
+  match          Match       @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  actorId        String
+  actorRole      String      // clinic | assistant | admin
+  fromStatus     MatchStatus
+  toStatus       MatchStatus
+  reason         String?
+  idempotencyKey String?     @unique
+  createdAt      DateTime    @default(now())
+
+  @@index([matchId, createdAt])
 }

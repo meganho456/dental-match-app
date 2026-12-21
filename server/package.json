@@ -9,7 +9,8 @@
     "start": "node dist/index.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
-    "ingest": "ts-node -r dotenv/config src/services/jobIngestion.ts"
+    "test": "vitest run",
+    "seed": "ts-node -r dotenv/config prisma/seed.ts"
   },
   "keywords": [],
   "author": "",
@@ -38,6 +39,7 @@
     "prisma": "^7.8.0",
     "ts-node": "^10.9.2",
     "ts-node-dev": "^2.0.0",
-    "typescript": "^6.0.3"
+    "typescript": "^6.0.3",
+    "vitest": "^3.2.7"
   }
 }
