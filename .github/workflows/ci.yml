@@ -54,7 +54,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: npm, cache-dependency-path: client/package-lock.json }
+        with: { node-version: 24, cache: npm, cache-dependency-path: client/package-lock.json }
       - run: npm ci
         working-directory: client
       - run: npm run build && npx cap sync ios
